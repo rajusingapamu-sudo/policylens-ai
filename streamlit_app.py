@@ -18,6 +18,13 @@ from comparison import (
     extract_text,
     inline_word_diff_markdown,
 )
+from database import (
+    delete_comparison,
+    get_comparison,
+    get_database_info,
+    list_comparisons,
+    save_comparison,
+)
 from report import build_pdf_report
 
 APP_DIR = Path(__file__).parent
@@ -35,6 +42,7 @@ st.session_state.setdefault("comparison_result", None)
 st.session_state.setdefault("pdf_bytes", None)
 st.session_state.setdefault("csv_bytes", None)
 st.session_state.setdefault("compared_at", None)
+st.session_state.setdefault("saved_id", None)
 
 
 @st.cache_resource(show_spinner="Loading sentence-transformer model...")
@@ -125,14 +133,33 @@ def _result_to_dataframe(result: ComparisonResult, statuses: set[str] | None = N
     return pd.DataFrame(rows)
 
 
-def _store_result(result: ComparisonResult) -> None:
-    """Persist comparison output and downloadable reports in session state."""
+def _store_result(
+    result: ComparisonResult,
+    *,
+    persist: bool = True,
+    record_id: int | None = None,
+    saved_at: str | None = None,
+) -> None:
+    """Persist comparison output and downloadable reports in session state and DB."""
     st.session_state["comparison_result"] = result
     st.session_state["pdf_bytes"] = build_pdf_report(result)
     export_df = _result_to_dataframe(result).copy()
     export_df["Tags"] = export_df["Tags"].apply(lambda items: ", ".join(items))
     st.session_state["csv_bytes"] = export_df.to_csv(index=False).encode("utf-8")
-    st.session_state["compared_at"] = datetime.now().strftime("%d %b %Y, %H:%M")
+    if saved_at:
+        st.session_state["compared_at"] = saved_at.replace("T", " ").replace("+00:00", " UTC")
+    else:
+        st.session_state["compared_at"] = datetime.now().strftime("%d %b %Y, %H:%M")
+
+    if persist:
+        try:
+            saved = save_comparison(result)
+            st.session_state["saved_id"] = saved["id"]
+        except Exception as exc:
+            st.session_state["saved_id"] = None
+            st.warning(f"Comparison succeeded, but could not save to history: {exc}", title="History not saved")
+    else:
+        st.session_state["saved_id"] = record_id
 
 
 def _reset_results() -> None:
@@ -140,6 +167,7 @@ def _reset_results() -> None:
     st.session_state["pdf_bytes"] = None
     st.session_state["csv_bytes"] = None
     st.session_state["compared_at"] = None
+    st.session_state["saved_id"] = None
 
 
 def _render_change_table(df: pd.DataFrame, alt: str, key: str) -> None:
@@ -210,6 +238,8 @@ with st.sidebar:
         f"Supported formats: PDF, DOCX (including tables), and TXT up to {MAX_FILE_SIZE_MB} MB."
     )
     st.caption("Scanned image-only PDFs require OCR before uploading.")
+    db_info = get_database_info()
+    st.caption(f"Storage: {db_info['label']}")
 
     if st.session_state["comparison_result"] is not None:
         st.button(
@@ -344,10 +374,15 @@ if result is not None:
             key="download_csv",
         )
 
+    saved_suffix = (
+        f" · Saved #{st.session_state['saved_id']}"
+        if st.session_state["saved_id"] is not None
+        else ""
+    )
     st.caption(
         f"Compared **{result.old_name}** vs **{result.new_name}** "
         f"· Engine: {result.engine_used} "
-        f"· {st.session_state['compared_at']}"
+        f"· {st.session_state['compared_at']}{saved_suffix}"
     )
 
     if result.fallback_note:
@@ -574,6 +609,80 @@ else:
             "Upload both policy files above and click **Compare documents**, "
             "or click **Try sample policies** to see a live example right away."
         )
+
+# SAVED COMPARISON HISTORY
+history_expander = st.expander(
+    "Recent comparisons",
+    icon=":material/history:",
+    on_change="rerun",
+)
+if history_expander.open:
+    with history_expander:
+        try:
+            history_rows = list_comparisons(limit=25)
+        except Exception as exc:
+            st.error(f"Could not load comparison history: {exc}", title="Database error")
+            history_rows = []
+
+        if not history_rows:
+            st.info("No saved comparisons yet. Run a comparison to store it here.")
+        else:
+            history_df = pd.DataFrame(
+                [
+                    {
+                        "ID": row["id"],
+                        "Saved": str(row["created_at"]).replace("T", " ").replace("+00:00", " UTC"),
+                        "Old policy": row["old_name"],
+                        "New policy": row["new_name"],
+                        "Similarity": float(row["similarity_score"]),
+                        "Modified": row["modified_count"],
+                        "Added": row["added_count"],
+                        "Removed": row["removed_count"],
+                    }
+                    for row in history_rows
+                ]
+            )
+            st.dataframe(
+                history_df,
+                hide_index=True,
+                column_config={
+                    "ID": st.column_config.NumberColumn("ID", width="small"),
+                    "Similarity": st.column_config.ProgressColumn(
+                        "Similarity", min_value=0.0, max_value=100.0, format="%.1f%%"
+                    ),
+                },
+                alt="Table of recent saved policy comparisons",
+                key="tbl_history",
+            )
+            labels = {
+                row["id"]: f"#{row['id']} — {row['old_name']} → {row['new_name']} ({float(row['similarity_score']):.1f}%)"
+                for row in history_rows
+            }
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                selected_id = st.selectbox(
+                    "Select saved comparison",
+                    options=list(labels.keys()),
+                    format_func=lambda rid: labels[rid],
+                    key="history_select_id",
+                )
+                if st.button("Open saved", icon=":material/open_in_new:", key="history_open_btn"):
+                    record = get_comparison(selected_id)
+                    if record is None:
+                        st.warning("That saved comparison is no longer available.", title="Not found")
+                    else:
+                        meta, loaded_result = record
+                        _store_result(
+                            loaded_result,
+                            persist=False,
+                            record_id=meta["id"],
+                            saved_at=meta["created_at"],
+                        )
+                        st.rerun()
+                if st.button("Delete saved", icon=":material/delete:", key="history_del_btn"):
+                    delete_comparison(selected_id)
+                    if st.session_state["saved_id"] == selected_id:
+                        st.session_state["saved_id"] = None
+                    st.rerun()
 
 st.divider()
 st.caption("Intelligent policy change detection system")

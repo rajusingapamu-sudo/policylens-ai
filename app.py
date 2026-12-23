@@ -14,7 +14,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -25,6 +25,13 @@ from comparison import (
     SUPPORTED_EXTENSIONS,
     compare_documents,
     extract_text_from_bytes,
+)
+from database import (
+    delete_comparison,
+    get_comparison,
+    get_database_info,
+    list_comparisons,
+    save_comparison,
 )
 from report import build_pdf_report
 
@@ -86,7 +93,13 @@ def _inline_word_diff_html(old_text: str, new_text: str) -> tuple[str, str]:
     return " ".join(old_parts), " ".join(new_parts)
 
 
-def _serialize_result(result: ComparisonResult) -> dict:
+def _serialize_result(
+    result: ComparisonResult,
+    *,
+    record_id: int | None = None,
+    saved_at: str | None = None,
+    db_error: str | None = None,
+) -> dict:
     """Convert ComparisonResult into a clean JSON response payload."""
     changes_payload: list[dict] = []
     tag_counts: dict[str, int] = {}
@@ -127,7 +140,7 @@ def _serialize_result(result: ComparisonResult) -> dict:
         sorted(tag_counts.items(), key=lambda pair: (-pair[1], pair[0]))
     )
 
-    return {
+    payload = {
         "old_name": result.old_name,
         "new_name": result.new_name,
         "engine_used": result.engine_used,
@@ -136,7 +149,24 @@ def _serialize_result(result: ComparisonResult) -> dict:
         "counts": result.counts,
         "tag_counts": sorted_tags,
         "changes": changes_payload,
+        "database": get_database_info(),
     }
+    if record_id is not None:
+        payload["saved_id"] = record_id
+    if saved_at is not None:
+        payload["saved_at"] = saved_at
+    if db_error:
+        payload["db_warning"] = db_error
+    return payload
+
+
+def _try_save_result(result: ComparisonResult) -> tuple[int | None, str | None, str | None]:
+    """Persist a comparison result without failing the user request if DB is unavailable."""
+    try:
+        saved = save_comparison(result)
+        return saved["id"], saved["created_at"], None
+    except Exception as exc:
+        return None, None, str(exc)
 
 
 def _reconstruct_result(payload: ReportRequestPayload) -> ComparisonResult:
@@ -216,8 +246,61 @@ def serve_index() -> Response:
 
 
 @app.get("/api/health")
-def health_check() -> dict[str, str]:
-    return {"status": "ok", "service": "PolicyLens AI"}
+def health_check() -> dict:
+    return {
+        "status": "ok",
+        "service": "PolicyLens AI",
+        "database": get_database_info(),
+    }
+
+
+@app.get("/api/history")
+def get_history(limit: int = Query(default=25, ge=1, le=100)) -> JSONResponse:
+    try:
+        items = list_comparisons(limit=limit)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not load comparison history: {exc}",
+        ) from exc
+    return JSONResponse({"database": get_database_info(), "items": items})
+
+
+@app.get("/api/history/{record_id}")
+def get_history_item(record_id: int) -> JSONResponse:
+    try:
+        record = get_comparison(record_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not load saved comparison: {exc}",
+        ) from exc
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Comparison #{record_id} was not found.",
+        )
+    meta, result = record
+    return JSONResponse(
+        _serialize_result(result, record_id=meta["id"], saved_at=meta["created_at"])
+    )
+
+
+@app.delete("/api/history/{record_id}")
+def delete_history_item(record_id: int) -> JSONResponse:
+    try:
+        deleted = delete_comparison(record_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not delete saved comparison: {exc}",
+        ) from exc
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Comparison #{record_id} was not found.",
+        )
+    return JSONResponse({"deleted": True, "id": record_id})
 
 
 @app.post("/api/compare")
@@ -246,7 +329,15 @@ async def compare_uploaded_policies(
             detail=f"Unexpected comparison error: {exc}",
         ) from exc
 
-    return JSONResponse(_serialize_result(result))
+    record_id, saved_at, db_error = _try_save_result(result)
+    return JSONResponse(
+        _serialize_result(
+            result,
+            record_id=record_id,
+            saved_at=saved_at,
+            db_error=db_error,
+        )
+    )
 
 
 @app.post("/api/compare-sample")
@@ -275,7 +366,15 @@ def compare_sample_policies() -> JSONResponse:
             detail=f"Could not compare sample policies: {exc}",
         ) from exc
 
-    return JSONResponse(_serialize_result(result))
+    record_id, saved_at, db_error = _try_save_result(result)
+    return JSONResponse(
+        _serialize_result(
+            result,
+            record_id=record_id,
+            saved_at=saved_at,
+            db_error=db_error,
+        )
+    )
 
 
 @app.post("/api/report/pdf")

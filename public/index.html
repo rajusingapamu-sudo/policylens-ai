@@ -679,6 +679,99 @@
       font-size: 12.5px;
       color: var(--muted);
     }
+
+    /* History panel */
+    .history-card {
+      margin-top: 22px;
+    }
+
+    .history-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .history-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+
+    .history-main {
+      min-width: 220px;
+      flex: 1;
+    }
+
+    .history-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .history-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .history-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-sm {
+      height: 32px;
+      padding: 0 12px;
+      font-size: 12.5px;
+      border-radius: 8px;
+    }
+
+    .btn-danger-ghost {
+      background: transparent;
+      color: var(--rem-fg);
+      border-color: var(--rem-bd);
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background: var(--rem-bg);
+    }
+
+    .db-pill {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+
+    .db-pill.persistent {
+      color: var(--add-fg);
+      background: var(--add-bg);
+      border-color: var(--add-bd);
+    }
   </style>
 </head>
 <body>
@@ -692,6 +785,7 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <span class="db-pill" id="dbPill" title="Active storage backend">DB: checking...</span>
         <span class="pill">FastAPI · Serverless</span>
         <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle theme">
           <span id="themeIcon">🌙</span>
@@ -797,6 +891,19 @@
           <input class="search-input" id="searchInput" type="search" placeholder="Filter clauses by keyword..." />
         </div>
         <div class="clause-list" id="clauseList"></div>
+      </div>
+    </section>
+
+    <section class="card history-card" aria-label="Recent comparisons">
+      <div class="history-head">
+        <div>
+          <h2>Recent Comparisons</h2>
+          <p class="hint" id="historySubtitle" style="margin: 2px 0 0;">Saved automatically to the database so you can reopen or export any run.</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="refreshHistoryBtn" type="button">Refresh</button>
+      </div>
+      <div class="history-list" id="historyList">
+        <div class="empty-state">Loading saved comparisons...</div>
       </div>
     </section>
 
@@ -955,6 +1062,7 @@
         if (!res.ok) throw new Error(await parseApiError(res));
         const data = await res.json();
         renderDashboard(data);
+        loadHistory();
       } catch (err) {
         showError(err.message || "Comparison failed. Please try again.");
       } finally {
@@ -970,6 +1078,7 @@
         if (!res.ok) throw new Error(await parseApiError(res));
         const data = await res.json();
         renderDashboard(data);
+        loadHistory();
       } catch (err) {
         showError(err.message || "Could not load sample policies.");
       } finally {
@@ -1027,7 +1136,9 @@
       else activeTab = "Unchanged";
 
       $("resultsSubtitle").textContent =
-        `${data.old_name} → ${data.new_name} · Engine: ${data.engine_used}`;
+        `${data.old_name} → ${data.new_name} · Engine: ${data.engine_used}` +
+        (data.saved_id ? ` · Saved #${data.saved_id}` : "");
+      if (data.database) updateDbPill(data.database);
 
       $("kpiSim").textContent = `${data.similarity_score.toFixed(1)}%`;
       $("kpiMod").textContent = counts.Modified;
@@ -1239,11 +1350,127 @@
       });
     }
 
+    function updateDbPill(dbInfo) {
+      const pill = $("dbPill");
+      if (!dbInfo || !pill) return;
+      pill.textContent = `DB: ${dbInfo.label || dbInfo.backend}`;
+      pill.classList.toggle("persistent", Boolean(dbInfo.persistent));
+      if (!dbInfo.persistent) {
+        pill.title = "Attach Neon or Supabase Postgres in Vercel (sets DATABASE_URL) for permanent storage.";
+      } else {
+        pill.title = `Persistent storage active (${dbInfo.label || dbInfo.backend}).`;
+      }
+    }
+
+    function formatTimestamp(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    }
+
+    async function loadHistory() {
+      const list = $("historyList");
+      try {
+        const res = await fetch("/api/history?limit=20");
+        if (!res.ok) throw new Error(await parseApiError(res));
+        const data = await res.json();
+        if (data.database) updateDbPill(data.database);
+        renderHistory(data.items || []);
+      } catch (err) {
+        list.innerHTML = "";
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = `Could not load history: ${err.message || err}`;
+        list.appendChild(empty);
+      }
+    }
+
+    function renderHistory(items) {
+      const list = $("historyList");
+      list.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No saved comparisons yet. Compare two policies or click 'Try sample policies' to save your first run.";
+        list.appendChild(empty);
+        return;
+      }
+
+      items.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "history-item";
+
+        const main = document.createElement("div");
+        main.className = "history-main";
+
+        const title = document.createElement("div");
+        title.className = "history-title";
+        title.textContent = `${item.old_name} → ${item.new_name}`;
+
+        const meta = document.createElement("div");
+        meta.className = "history-meta";
+        const sim = Number(item.similarity_score || 0).toFixed(1);
+        meta.textContent =
+          `#${item.id} · ${formatTimestamp(item.created_at)} · ${sim}% match · ` +
+          `${item.modified_count} modified, ${item.added_count} added, ${item.removed_count} removed`;
+
+        main.append(title, meta);
+
+        const actions = document.createElement("div");
+        actions.className = "history-actions";
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "btn btn-secondary btn-sm";
+        openBtn.textContent = "Open";
+        openBtn.addEventListener("click", () => openHistoryItem(item.id));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-secondary btn-sm btn-danger-ghost";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => deleteHistoryItem(item.id));
+
+        actions.append(openBtn, delBtn);
+        row.append(main, actions);
+        list.appendChild(row);
+      });
+    }
+
+    async function openHistoryItem(id) {
+      showError("");
+      try {
+        const res = await fetch(`/api/history/${id}`);
+        if (!res.ok) throw new Error(await parseApiError(res));
+        const data = await res.json();
+        renderDashboard(data);
+      } catch (err) {
+        showError(err.message || `Could not open comparison #${id}.`);
+      }
+    }
+
+    async function deleteHistoryItem(id) {
+      showError("");
+      try {
+        const res = await fetch(`/api/history/${id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error(await parseApiError(res));
+        loadHistory();
+      } catch (err) {
+        showError(err.message || `Could not delete comparison #${id}.`);
+      }
+    }
+
     $("compareBtn").addEventListener("click", runCompare);
     $("sampleBtn").addEventListener("click", runSample);
     $("pdfBtn").addEventListener("click", () => downloadReport("/api/report/pdf", "policy_change_report.pdf"));
     $("csvBtn").addEventListener("click", () => downloadReport("/api/report/csv", "policy_changes.csv"));
     $("searchInput").addEventListener("input", renderClauses);
+    $("refreshHistoryBtn").addEventListener("click", loadHistory);
+    loadHistory();
   </script>
 </body>
 </html>

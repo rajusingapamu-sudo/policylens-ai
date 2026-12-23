@@ -46,8 +46,17 @@ streamlit_app/
 1. Push this folder to your GitHub repo (`https://github.com/rajusingapamu-sudo/policylens-ai`).
 2. Import or redeploy the repo in **Vercel**.
 3. Vercel automatically detects **FastAPI**, installs `requirements.txt`, and deploys with zero `vercel.json` needed.
+4. *(Optional, for permanent history)* In your Vercel project, go to **Storage → Create Database** and connect **Neon** or **Supabase** Postgres. It automatically sets `DATABASE_URL` / `POSTGRES_URL` and PolicyLens AI switches from temporary SQLite to PostgreSQL with zero code changes!
 
 > Note: Vercel serverless functions have a 4.5 MB request body limit, so the web UI enforces a 4 MB combined upload limit.
+
+## Database & Comparison History
+
+`database.py` automatically saves every comparison so users can reopen, review, re-export (PDF/CSV), or delete past runs:
+
+- **Vercel / Production:** Automatically uses **PostgreSQL** (`psycopg`) when any of `DATABASE_URL`, `POSTGRES_URL`, `POSTGRES_PRISMA_URL`, or `POSTGRES_URL_NON_POOLING` is set.
+- **Local Development:** Automatically falls back to **SQLite** (`policylens.db`) when no Postgres URL is set (or `/tmp/policylens.db` on Vercel if no database is attached yet).
+- **API Endpoints:** `GET /api/health` (shows active DB backend), `GET /api/history`, `GET /api/history/{id}`, and `DELETE /api/history/{id}`.
 
 ## How to Run Locally
 
