@@ -1,10 +1,10 @@
 # PolicyLens AI — Project Report
 
 **Title:** PolicyLens AI: Intelligent Policy Change Detection System  
-**Submitted by:** *[Your Name / Team Members]*  
-**Roll No. / Batch:** *[Your Details]*  
-**Guide:** *[Guide Name]*  
-**Department / College:** *[Your Department & College]*  
+**Submitted by:** Aurvex  
+**Roll No. / Batch:** 102  
+**Guide:** Raju  
+**College:** Raghu Engineering College  
 **GitHub Repository:** https://github.com/rajusingapamu-sudo/policylens-ai  
 **Live App URL:** *[Paste Streamlit Community Cloud URL after deploying]*
 
