@@ -1,6 +1,10 @@
-# Intelligent Policy Change Detection
+# PolicyLens AI — Intelligent Policy Change Detection
 
 A Streamlit web app that compares two versions of a policy document (`.pdf`, `.docx`, or `.txt`), calculates similarity, classifies clauses as **Modified**, **Added**, **Removed**, or **Unchanged**, and exports a downloadable **PDF** and **CSV** report.
+
+- **GitHub Repository:** https://github.com/rajusingapamu-sudo/policylens-ai
+- **Live Demo:** *[Add your Streamlit Community Cloud URL here after deploying]*
+- **Documentation:** [Project Report](docs/PROJECT_REPORT.md) · [Viva Q&A](docs/VIVA_QA.md) · [Presentation PPT](PolicyLens_AI_Presentation.pptx)
 
 ## Features
 
@@ -17,14 +21,18 @@ A Streamlit web app that compares two versions of a policy document (`.pdf`, `.d
 
 ```text
 streamlit_app/
-├── app.py                  # Streamlit dashboard UI
-├── comparison.py           # Text extraction, clause splitting, similarity & diff logic
-├── report.py               # Pure-Python PDF report generator
-├── requirements.txt        # Python dependencies
-├── .streamlit/config.toml  # Light/dark theme configuration
+├── app.py                           # Streamlit dashboard UI
+├── comparison.py                    # Text extraction, clause splitting, similarity & diff logic
+├── report.py                        # Pure-Python PDF report generator
+├── requirements.txt                 # Python dependencies
+├── PolicyLens_AI_Presentation.pptx  # 12-slide project presentation
+├── .streamlit/config.toml           # Light/dark theme configuration
+├── docs/
+│   ├── PROJECT_REPORT.md            # Full project report & abstract
+│   └── VIVA_QA.md                   # Viva / presentation Q&A sheet
 └── samples/
-    ├── old_policy.txt      # Demo old policy
-    └── new_policy.txt      # Demo new policy
+    ├── old_policy.txt               # Demo old policy
+    └── new_policy.txt               # Demo new policy
 ```
 
 ## How to Run

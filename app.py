@@ -25,7 +25,7 @@ SAMPLE_OLD_PATH = APP_DIR / "samples" / "old_policy.txt"
 SAMPLE_NEW_PATH = APP_DIR / "samples" / "new_policy.txt"
 
 st.set_page_config(
-    page_title="Policy change detection",
+    page_title="PolicyLens AI — Policy change detection",
     page_icon=":material/difference:",
     layout="wide",
 )
@@ -221,9 +221,9 @@ with st.sidebar:
 
 
 # HEADER
-st.title("Intelligent policy change detection", anchor=False)
+st.title("PolicyLens AI", anchor=False)
 st.caption(
-    "Upload two policy versions to measure similarity, classify added, removed, and modified clauses, and export a report."
+    "Intelligent policy change detection — upload two policy versions to measure similarity, classify added, removed, and modified clauses, and export a report."
 )
 
 # UPLOAD SECTION
