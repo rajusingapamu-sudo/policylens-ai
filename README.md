@@ -21,12 +21,16 @@ A Streamlit web app that compares two versions of a policy document (`.pdf`, `.d
 
 ```text
 streamlit_app/
-├── app.py                           # Streamlit dashboard UI
+├── app.py                           # FastAPI backend (Vercel entrypoint)
+├── public/
+│   └── index.html                   # Modern responsive web UI (Vercel CDN)
+├── streamlit_app.py                 # Original Streamlit dashboard UI
 ├── comparison.py                    # Text extraction, clause splitting, similarity & diff logic
 ├── report.py                        # Pure-Python PDF report generator
-├── requirements.txt                 # Python dependencies
+├── requirements.txt                 # Lightweight Vercel/FastAPI dependencies
+├── requirements-streamlit.txt       # Full Streamlit local/cloud dependencies
 ├── PolicyLens_AI_Presentation.pptx  # 12-slide project presentation
-├── .streamlit/config.toml           # Light/dark theme configuration
+├── .streamlit/config.toml           # Streamlit theme configuration
 ├── docs/
 │   ├── PROJECT_REPORT.md            # Full project report & abstract
 │   └── VIVA_QA.md                   # Viva / presentation Q&A sheet
@@ -35,17 +39,34 @@ streamlit_app/
     └── new_policy.txt               # Demo new policy
 ```
 
-## How to Run
+## Deploy to Vercel (FastAPI + Static UI)
 
+`app.py` exports a zero-config FastAPI ASGI instance (`app = FastAPI(...)`) and `public/index.html` is served directly by Vercel's CDN.
+
+1. Push this folder to your GitHub repo (`https://github.com/rajusingapamu-sudo/policylens-ai`).
+2. Import or redeploy the repo in **Vercel**.
+3. Vercel automatically detects **FastAPI**, installs `requirements.txt`, and deploys with zero `vercel.json` needed.
+
+> Note: Vercel serverless functions have a 4.5 MB request body limit, so the web UI enforces a 4 MB combined upload limit.
+
+## How to Run Locally
+
+### Option 1: Vercel / FastAPI version
+```powershell
+pip install -r requirements.txt
+uvicorn app:app --reload
+```
+
+### Option 2: Streamlit version
 ```powershell
 # 1. Activate the virtual environment
 .\.venv\Scripts\Activate.ps1
 
 # 2. (Only on a new machine) Install dependencies
-pip install -r requirements.txt
+pip install -r requirements-streamlit.txt
 
-# 3. Start the app
-streamlit run app.py
+# 3. Start the Streamlit app
+streamlit run streamlit_app.py
 ```
 
 Open the URL printed in the terminal (usually `http://localhost:8501`).

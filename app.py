@@ -1,579 +1,317 @@
-"""Intelligent Policy Change Detection — Streamlit dashboard."""
+"""Vercel-ready FastAPI backend for PolicyLens AI."""
 
 from __future__ import annotations
 
-from datetime import datetime
+import csv
+from difflib import SequenceMatcher
+import html
+import io
 from pathlib import Path
-from typing import Any
+import sys
+from typing import Literal
 
-import pandas as pd
-import streamlit as st
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
 
 from comparison import (
-    DEFAULT_MODEL_NAME,
-    MAX_FILE_SIZE_MB,
+    ClauseChange,
     ComparisonResult,
     DocumentExtractionError,
+    SUPPORTED_EXTENSIONS,
     compare_documents,
-    extract_text,
-    inline_word_diff_markdown,
+    extract_text_from_bytes,
 )
 from report import build_pdf_report
 
-APP_DIR = Path(__file__).parent
-SAMPLE_OLD_PATH = APP_DIR / "samples" / "old_policy.txt"
-SAMPLE_NEW_PATH = APP_DIR / "samples" / "new_policy.txt"
+# Vercel serverless functions have a 4.5 MB request body ceiling.
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+PUBLIC_DIR = BASE_DIR / "public"
+SAMPLES_DIR = BASE_DIR / "samples"
 
-st.set_page_config(
-    page_title="PolicyLens AI — Policy change detection",
-    page_icon=":material/difference:",
-    layout="wide",
+app = FastAPI(
+    title="PolicyLens AI",
+    description="Intelligent Policy Change Detection API",
+    version="2.0.0",
 )
 
-# Initialize session state so results stay visible across reruns and downloads.
-st.session_state.setdefault("comparison_result", None)
-st.session_state.setdefault("pdf_bytes", None)
-st.session_state.setdefault("csv_bytes", None)
-st.session_state.setdefault("compared_at", None)
+
+class ChangeItemPayload(BaseModel):
+    index: int
+    status: Literal["Modified", "Added", "Removed", "Unchanged"]
+    old_text: str = ""
+    new_text: str = ""
+    similarity: float = 0.0
+    tags: list[str] = Field(default_factory=list)
 
 
-@st.cache_resource(show_spinner="Loading sentence-transformer model...")
-def load_embedding_model(model_name: str = DEFAULT_MODEL_NAME) -> tuple[Any | None, str | None]:
-    """Load the SentenceTransformer model once, or return a clear fallback reason."""
-    try:
-        from sentence_transformers import SentenceTransformer
-
-        model = SentenceTransformer(model_name)
-        return model, None
-    except Exception as exc:
-        return None, str(exc)
+class ReportRequestPayload(BaseModel):
+    old_name: str
+    new_name: str
+    engine_used: str = "TF-IDF cosine (offline)"
+    fallback_note: str | None = None
+    similarity_score: float = 0.0
+    changes: list[ChangeItemPayload] = Field(default_factory=list)
 
 
-def _run_comparison(
-    old_name: str,
-    old_text: str,
-    new_name: str,
-    new_text: str,
-    engine_choice: str,
-    threshold: float,
-) -> ComparisonResult:
-    """Execute comparison using the selected similarity engine with safe fallback."""
-    model = None
-    engine_label = "TF-IDF cosine (offline)"
-    fallback_note = None
+def _inline_word_diff_html(old_text: str, new_text: str) -> tuple[str, str]:
+    """Return HTML-escaped strings with inline word-level <del>/<ins> highlights."""
+    old_tokens = old_text.split()
+    new_tokens = new_text.split()
+    matcher = SequenceMatcher(None, old_tokens, new_tokens)
 
-    if engine_choice == "Auto (AI model with offline fallback)":
-        model, err = load_embedding_model(DEFAULT_MODEL_NAME)
-        if model is not None:
-            engine_label = f"Sentence-Transformers ({DEFAULT_MODEL_NAME})"
-        else:
-            fallback_note = (
-                "AI embedding model is not available offline yet, so the comparison "
-                "used fast TF-IDF cosine similarity instead."
-            )
-            engine_label = "TF-IDF cosine (offline fallback)"
-    elif engine_choice == "Sentence-Transformers (AI)":
-        model, err = load_embedding_model(DEFAULT_MODEL_NAME)
-        if model is not None:
-            engine_label = f"Sentence-Transformers ({DEFAULT_MODEL_NAME})"
-        else:
-            fallback_note = (
-                f"Could not load {DEFAULT_MODEL_NAME} ({err}). "
-                "Used TF-IDF cosine similarity instead."
-            )
-            engine_label = "TF-IDF cosine (offline fallback)"
+    old_parts: list[str] = []
+    new_parts: list[str] = []
 
-    return compare_documents(
-        old_name=old_name,
-        old_text=old_text,
-        new_name=new_name,
-        new_text=new_text,
-        model=model,
-        engine_label=engine_label,
-        fallback_note=fallback_note,
-        match_threshold=threshold,
-    )
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            old_parts.extend(html.escape(w) for w in old_tokens[i1:i2])
+            new_parts.extend(html.escape(w) for w in new_tokens[j1:j2])
+        elif tag == "delete":
+            removed = " ".join(html.escape(w) for w in old_tokens[i1:i2])
+            old_parts.append(f'<del class="diff-del">{removed}</del>')
+        elif tag == "insert":
+            added = " ".join(html.escape(w) for w in new_tokens[j1:j2])
+            new_parts.append(f'<ins class="diff-add">{added}</ins>')
+        elif tag == "replace":
+            removed = " ".join(html.escape(w) for w in old_tokens[i1:i2])
+            added = " ".join(html.escape(w) for w in new_tokens[j1:j2])
+            old_parts.append(f'<del class="diff-del">{removed}</del>')
+            new_parts.append(f'<ins class="diff-add">{added}</ins>')
+
+    return " ".join(old_parts), " ".join(new_parts)
 
 
-def _result_to_dataframe(result: ComparisonResult, statuses: set[str] | None = None) -> pd.DataFrame:
-    """Build a display-friendly DataFrame for clause changes."""
-    rows = []
+def _serialize_result(result: ComparisonResult) -> dict:
+    """Convert ComparisonResult into a clean JSON response payload."""
+    changes_payload: list[dict] = []
+    tag_counts: dict[str, int] = {}
+
     for item in result.changes:
-        if statuses is not None and item.status not in statuses:
-            continue
-        rows.append(
+        if item.status == "Modified":
+            old_diff_html, new_diff_html = _inline_word_diff_html(
+                item.old_text, item.new_text
+            )
+        elif item.status == "Removed":
+            old_diff_html = html.escape(item.old_text)
+            new_diff_html = ""
+        elif item.status == "Added":
+            old_diff_html = ""
+            new_diff_html = html.escape(item.new_text)
+        else:
+            old_diff_html = html.escape(item.old_text)
+            new_diff_html = html.escape(item.new_text)
+
+        if item.status != "Unchanged":
+            for tag in item.tags:
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+        changes_payload.append(
             {
-                "ID": item.index,
-                "Status": item.status,
-                "Similarity": item.similarity,
-                "Tags": item.tags if item.tags else ["Unchanged"],
-                "Old clause": item.old_text or "—",
-                "New clause": item.new_text or "—",
+                "index": item.index,
+                "status": item.status,
+                "old_text": item.old_text,
+                "new_text": item.new_text,
+                "similarity": item.similarity,
+                "tags": item.tags,
+                "old_diff_html": old_diff_html,
+                "new_diff_html": new_diff_html,
             }
         )
-    if not rows:
-        return pd.DataFrame(
-            {
-                "ID": pd.Series(dtype="int64"),
-                "Status": pd.Series(dtype="string"),
-                "Similarity": pd.Series(dtype="float64"),
-                "Tags": pd.Series(dtype="object"),
-                "Old clause": pd.Series(dtype="string"),
-                "New clause": pd.Series(dtype="string"),
-            }
+
+    sorted_tags = dict(
+        sorted(tag_counts.items(), key=lambda pair: (-pair[1], pair[0]))
+    )
+
+    return {
+        "old_name": result.old_name,
+        "new_name": result.new_name,
+        "engine_used": result.engine_used,
+        "fallback_note": result.fallback_note,
+        "similarity_score": result.similarity_score,
+        "counts": result.counts,
+        "tag_counts": sorted_tags,
+        "changes": changes_payload,
+    }
+
+
+def _reconstruct_result(payload: ReportRequestPayload) -> ComparisonResult:
+    """Rebuild a ComparisonResult dataclass from the stateless report request."""
+    changes = [
+        ClauseChange(
+            index=item.index,
+            status=item.status,
+            old_text=item.old_text,
+            new_text=item.new_text,
+            similarity=item.similarity,
+            tags=list(item.tags),
         )
-    return pd.DataFrame(rows)
+        for item in payload.changes
+    ]
+    return ComparisonResult(
+        old_name=payload.old_name,
+        new_name=payload.new_name,
+        old_text="",
+        new_text="",
+        engine_used=payload.engine_used,
+        fallback_note=payload.fallback_note,
+        similarity_score=payload.similarity_score,
+        changes=changes,
+    )
 
 
-def _store_result(result: ComparisonResult) -> None:
-    """Persist comparison output and downloadable reports in session state."""
-    st.session_state["comparison_result"] = result
-    st.session_state["pdf_bytes"] = build_pdf_report(result)
-    export_df = _result_to_dataframe(result).copy()
-    export_df["Tags"] = export_df["Tags"].apply(lambda items: ", ".join(items))
-    st.session_state["csv_bytes"] = export_df.to_csv(index=False).encode("utf-8")
-    st.session_state["compared_at"] = datetime.now().strftime("%d %b %Y, %H:%M")
+def _build_csv_bytes(payload: ReportRequestPayload) -> bytes:
+    """Build a UTF-8 BOM CSV summary using the standard library."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["Clause #", "Status", "Similarity (%)", "Tags", "Old Policy Text", "New Policy Text"]
+    )
+    for item in payload.changes:
+        writer.writerow(
+            [
+                item.index,
+                item.status,
+                f"{item.similarity:.2f}",
+                ", ".join(item.tags) if item.tags else "General",
+                item.old_text,
+                item.new_text,
+            ]
+        )
+    return buf.getvalue().encode("utf-8-sig")
 
 
-def _reset_results() -> None:
-    st.session_state["comparison_result"] = None
-    st.session_state["pdf_bytes"] = None
-    st.session_state["csv_bytes"] = None
-    st.session_state["compared_at"] = None
+async def _read_upload(upload: UploadFile, label: str) -> tuple[str, bytes]:
+    filename = upload.filename or f"{label}.txt"
+    if not filename.lower().endswith(SUPPORTED_EXTENSIONS):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type for '{filename}'. Please upload a PDF, DOCX, or TXT file.",
+        )
+
+    data = await upload.read()
+    if not data:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{filename}' is empty. Please upload a valid policy document.",
+        )
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"'{filename}' is larger than 4 MB. Please compress or split it before uploading on Vercel.",
+        )
+    return filename, data
 
 
-def _render_change_table(df: pd.DataFrame, alt: str, key: str) -> None:
-    st.dataframe(
-        df,
-        column_config={
-            "ID": st.column_config.NumberColumn("Clause #", width="small"),
-            "Status": st.column_config.TextColumn("Status", width="small"),
-            "Similarity": st.column_config.ProgressColumn(
-                "Similarity",
-                min_value=0.0,
-                max_value=100.0,
-                format="%.1f%%",
-            ),
-            "Tags": st.column_config.MultiselectColumn(
-                "Category",
-                options=[
-                    "Timeline / %",
-                    "Financial",
-                    "Obligation",
-                    "Data / privacy",
-                    "Wording",
-                    "Unchanged",
-                ],
-                color="auto",
-            ),
-            "Old clause": st.column_config.TextColumn("Old policy text", width="large"),
-            "New clause": st.column_config.TextColumn("New policy text", width="large"),
+@app.get("/", include_in_schema=False)
+def serve_index() -> Response:
+    index_path = PUBLIC_DIR / "index.html"
+    if index_path.is_file():
+        return FileResponse(index_path, media_type="text/html; charset=utf-8")
+    return JSONResponse({"service": "PolicyLens AI", "status": "ok"})
+
+
+@app.get("/api/health")
+def health_check() -> dict[str, str]:
+    return {"status": "ok", "service": "PolicyLens AI"}
+
+
+@app.post("/api/compare")
+async def compare_uploaded_policies(
+    old_file: UploadFile = File(...),
+    new_file: UploadFile = File(...),
+) -> JSONResponse:
+    old_name, old_bytes = await _read_upload(old_file, "old_policy")
+    new_name, new_bytes = await _read_upload(new_file, "new_policy")
+
+    try:
+        old_text = extract_text_from_bytes(old_name, old_bytes)
+        new_text = extract_text_from_bytes(new_name, new_bytes)
+        result = compare_documents(
+            old_name,
+            old_text,
+            new_name,
+            new_text,
+            engine_label="TF-IDF cosine (fast, serverless)",
+        )
+    except DocumentExtractionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected comparison error: {exc}",
+        ) from exc
+
+    return JSONResponse(_serialize_result(result))
+
+
+@app.post("/api/compare-sample")
+def compare_sample_policies() -> JSONResponse:
+    old_path = SAMPLES_DIR / "old_policy.txt"
+    new_path = SAMPLES_DIR / "new_policy.txt"
+    if not old_path.is_file() or not new_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Sample policy files were not found on the server.",
+        )
+
+    try:
+        old_text = old_path.read_text(encoding="utf-8")
+        new_text = new_path.read_text(encoding="utf-8")
+        result = compare_documents(
+            "old_policy.txt (Sample v1.0)",
+            old_text,
+            "new_policy.txt (Sample v2.0)",
+            new_text,
+            engine_label="TF-IDF cosine (fast, serverless)",
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not compare sample policies: {exc}",
+        ) from exc
+
+    return JSONResponse(_serialize_result(result))
+
+
+@app.post("/api/report/pdf")
+def download_pdf_report(payload: ReportRequestPayload) -> Response:
+    try:
+        result = _reconstruct_result(payload)
+        pdf_bytes = build_pdf_report(result)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not generate PDF report: {exc}",
+        ) from exc
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'attachment; filename="policy_change_report.pdf"'
         },
-        hide_index=True,
-        key=key,
-        alt=alt,
     )
 
 
-# SIDEBAR SETTINGS
-with st.sidebar:
-    st.header("Settings", anchor=False)
-    engine_choice = st.selectbox(
-        "Similarity engine",
-        [
-            "TF-IDF cosine (fast, offline)",
-            "Auto (AI model with offline fallback)",
-            "Sentence-Transformers (AI)",
-        ],
-        index=0,
-        key="engine_choice",
-        help=(
-            "TF-IDF works instantly offline. Sentence-Transformers uses AI embeddings "
-            "and downloads all-MiniLM-L6-v2 on first run if internet is available."
-        ),
+@app.post("/api/report/csv")
+def download_csv_report(payload: ReportRequestPayload) -> Response:
+    try:
+        csv_bytes = _build_csv_bytes(payload)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not generate CSV report: {exc}",
+        ) from exc
+
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="policy_changes.csv"'
+        },
     )
-    match_threshold = st.slider(
-        "Modified match sensitivity",
-        min_value=0.25,
-        max_value=0.85,
-        value=0.45,
-        step=0.05,
-        key="match_threshold",
-        help=(
-            "Lower values pair more clauses as Modified. Higher values require "
-            "stronger wording similarity before pairing."
-        ),
-    )
-
-    st.divider()
-    st.caption(
-        f"Supported formats: PDF, DOCX (including tables), and TXT up to {MAX_FILE_SIZE_MB} MB."
-    )
-    st.caption("Scanned image-only PDFs require OCR before uploading.")
-
-    if st.session_state["comparison_result"] is not None:
-        st.button(
-            "Clear results",
-            icon=":material/delete_sweep:",
-            width="stretch",
-            on_click=_reset_results,
-        )
-
-
-# HEADER
-st.title("PolicyLens AI", anchor=False)
-st.caption(
-    "Intelligent policy change detection — upload two policy versions to measure similarity, classify added, removed, and modified clauses, and export a report."
-)
-
-# UPLOAD SECTION
-with st.container(border=True):
-    col1, col2 = st.columns(2)
-    with col1:
-        old_file = st.file_uploader(
-            "Old policy document",
-            type=["pdf", "docx", "txt"],
-            key="old_file",
-            help="Upload the previous version of the policy.",
-        )
-    with col2:
-        new_file = st.file_uploader(
-            "New policy document",
-            type=["pdf", "docx", "txt"],
-            key="new_file",
-            help="Upload the updated version of the policy.",
-        )
-
-    with st.container(horizontal=True, vertical_alignment="center"):
-        compare_clicked = st.button(
-            "Compare documents",
-            icon=":material/compare_arrows:",
-            type="primary",
-            key="compare_btn",
-        )
-        sample_clicked = st.button(
-            "Try sample policies",
-            icon=":material/science:",
-            key="sample_btn",
-            help="Run a quick demo using the built-in sample policy files.",
-        )
-
-
-# ACTIONS
-if compare_clicked:
-    if old_file is None or new_file is None:
-        st.warning(
-            "Please upload both the old policy document and the new policy document before comparing.",
-            title="Missing document",
-        )
-    else:
-        try:
-            with st.spinner("Extracting text and comparing clauses..."):
-                old_text = extract_text(old_file)
-                new_text = extract_text(new_file)
-                result = _run_comparison(
-                    old_file.name,
-                    old_text,
-                    new_file.name,
-                    new_text,
-                    engine_choice,
-                    match_threshold,
-                )
-                _store_result(result)
-        except DocumentExtractionError as exc:
-            st.error(str(exc), title="Could not read document")
-        except Exception as exc:
-            st.error(
-                f"An unexpected error occurred while comparing the documents: {exc}",
-                title="Comparison error",
-            )
-
-if sample_clicked:
-    if not SAMPLE_OLD_PATH.exists() or not SAMPLE_NEW_PATH.exists():
-        st.error(
-            "Sample policy files were not found in the samples/ folder.",
-            title="Sample files missing",
-        )
-    else:
-        try:
-            with st.spinner("Comparing sample policy documents..."):
-                old_text = SAMPLE_OLD_PATH.read_text(encoding="utf-8")
-                new_text = SAMPLE_NEW_PATH.read_text(encoding="utf-8")
-                result = _run_comparison(
-                    SAMPLE_OLD_PATH.name,
-                    old_text,
-                    SAMPLE_NEW_PATH.name,
-                    new_text,
-                    engine_choice,
-                    match_threshold,
-                )
-                _store_result(result)
-        except Exception as exc:
-            st.error(
-                f"Could not run the sample comparison: {exc}",
-                title="Sample error",
-            )
-
-
-# RESULTS DASHBOARD
-result: ComparisonResult | None = st.session_state["comparison_result"]
-
-if result is not None:
-    counts = result.counts
-    total_changes = counts["Added"] + counts["Removed"] + counts["Modified"]
-
-    st.divider()
-
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.subheader("Comparison summary", anchor=False)
-        st.download_button(
-            "Download PDF report",
-            data=st.session_state["pdf_bytes"],
-            file_name="policy_change_report.pdf",
-            mime="application/pdf",
-            icon=":material/picture_as_pdf:",
-            type="primary",
-            key="download_pdf",
-        )
-        st.download_button(
-            "Download CSV",
-            data=st.session_state["csv_bytes"],
-            file_name="policy_changes.csv",
-            mime="text/csv",
-            icon=":material/download:",
-            key="download_csv",
-        )
-
-    st.caption(
-        f"Compared **{result.old_name}** vs **{result.new_name}** "
-        f"· Engine: {result.engine_used} "
-        f"· {st.session_state['compared_at']}"
-    )
-
-    if result.fallback_note:
-        st.info(result.fallback_note, title="Using offline engine")
-
-    if total_changes == 0:
-        st.success(
-            "Both policy documents contain identical clauses. No textual changes were detected.",
-            title="No changes found",
-        )
-
-    # KPI ROW
-    with st.container(horizontal=True):
-        st.metric(
-            "Semantic similarity",
-            f"{result.similarity_score:.2f}%",
-            border=True,
-            height="stretch",
-            help="Overall similarity score between the old and new policy documents.",
-        )
-        st.metric(
-            "Added clauses",
-            counts["Added"],
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Removed clauses",
-            counts["Removed"],
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Modified clauses",
-            counts["Modified"],
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Unchanged clauses",
-            counts["Unchanged"],
-            border=True,
-            height="stretch",
-        )
-
-    # VISUAL SUMMARY ROW
-    chart_df = pd.DataFrame(
-        {
-            "Status": ["Modified", "Added", "Removed", "Unchanged"],
-            "Count": [
-                counts["Modified"],
-                counts["Added"],
-                counts["Removed"],
-                counts["Unchanged"],
-            ],
-        }
-    )
-
-    chart_col, gauge_col = st.columns(2)
-    with chart_col.card(
-        "Change breakdown",
-        icon=":material/bar_chart:",
-        caption="Clauses grouped by comparison status",
-    ):
-        st.echarts_chart(
-            {
-                "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
-                "dataset": {"source": chart_df},
-                "xAxis": {"type": "category"},
-                "yAxis": {"type": "value", "minInterval": 1},
-                "series": [
-                    {
-                        "type": "bar",
-                        "name": "Clauses",
-                        "encode": {"x": "Status", "y": "Count"},
-                        "label": {"show": True, "position": "top"},
-                    }
-                ],
-            },
-            height=260,
-            alt=(
-                f"Clause counts: {counts['Modified']} modified, "
-                f"{counts['Added']} added, {counts['Removed']} removed, "
-                f"{counts['Unchanged']} unchanged"
-            ),
-        )
-
-    with gauge_col.card(
-        "Similarity meter",
-        icon=":material/speed:",
-        caption="Overall document match score (0–100%)",
-    ):
-        st.echarts_chart(
-            {
-                "tooltip": {"formatter": "{b}: {c}%"},
-                "series": [
-                    {
-                        "type": "gauge",
-                        "startAngle": 180,
-                        "endAngle": 0,
-                        "min": 0,
-                        "max": 100,
-                        "progress": {"show": True, "width": 16},
-                        "axisLine": {"lineStyle": {"width": 16}},
-                        "pointer": {"show": False},
-                        "axisTick": {"show": False},
-                        "splitLine": {"show": False},
-                        "axisLabel": {"show": False},
-                        "title": {"show": False},
-                        "detail": {
-                            "valueAnimation": True,
-                            "formatter": "{value}%",
-                            "fontSize": 28,
-                            "offsetCenter": [0, "-10%"],
-                        },
-                        "data": [
-                            {
-                                "value": round(result.similarity_score, 2),
-                                "name": "Similarity",
-                            }
-                        ],
-                    }
-                ],
-            },
-            height=260,
-            alt=f"Overall document similarity is {result.similarity_score:.2f} percent",
-        )
-
-    # DETAILED TABS
-    st.subheader("Clause-by-clause review", anchor=False)
-    tab_all, tab_mod, tab_add, tab_rem, tab_unchanged, tab_preview = st.tabs(
-        [
-            f"All changes ({total_changes})",
-            f"Modified ({counts['Modified']})",
-            f"Added ({counts['Added']})",
-            f"Removed ({counts['Removed']})",
-            f"Unchanged ({counts['Unchanged']})",
-            "Document preview",
-        ]
-    )
-
-    with tab_all:
-        changed_df = _result_to_dataframe(result, statuses={"Modified", "Added", "Removed"})
-        if changed_df.empty:
-            st.info("No modified, added, or removed clauses.")
-        else:
-            _render_change_table(
-                changed_df,
-                alt="Table of all modified, added, and removed policy clauses",
-                key="tbl_all_changes",
-            )
-
-    with tab_mod:
-        if not result.modified:
-            st.info("No modified clauses detected.")
-        else:
-            for item in result.modified:
-                tag_str = " · ".join(item.tags) if item.tags else "Wording"
-                with st.container(border=True):
-                    with st.container(horizontal=True, vertical_alignment="center"):
-                        st.markdown(f"**Clause #{item.index}** — :orange[Modified] ({item.similarity:.1f}% similar)")
-                        st.caption(tag_str)
-                    old_md, new_md = inline_word_diff_markdown(item.old_text, item.new_text)
-                    left, right = st.columns(2)
-                    with left:
-                        st.caption("Old policy")
-                        st.markdown(old_md)
-                    with right:
-                        st.caption("New policy")
-                        st.markdown(new_md)
-
-    with tab_add:
-        if not result.added:
-            st.info("No added clauses detected.")
-        else:
-            for item in result.added:
-                tag_str = " · ".join(item.tags) if item.tags else "General"
-                st.success(item.new_text, title=f"Clause #{item.index} · Added ({tag_str})")
-
-    with tab_rem:
-        if not result.removed:
-            st.info("No removed clauses detected.")
-        else:
-            for item in result.removed:
-                tag_str = " · ".join(item.tags) if item.tags else "General"
-                st.error(item.old_text, title=f"Clause #{item.index} · Removed ({tag_str})")
-
-    with tab_unchanged:
-        unchanged_df = _result_to_dataframe(result, statuses={"Unchanged"})
-        if unchanged_df.empty:
-            st.info("No unchanged clauses.")
-        else:
-            _render_change_table(
-                unchanged_df,
-                alt="Table of unchanged policy clauses",
-                key="tbl_unchanged",
-            )
-
-    with tab_preview:
-        prev_left, prev_right = st.columns(2)
-        with prev_left:
-            st.caption(f"Old policy — {result.old_name}")
-            st.text_area(
-                "Old policy extracted text",
-                value=result.old_text,
-                height=320,
-                disabled=True,
-                label_visibility="collapsed",
-                key="preview_old",
-            )
-        with prev_right:
-            st.caption(f"New policy — {result.new_name}")
-            st.text_area(
-                "New policy extracted text",
-                value=result.new_text,
-                height=320,
-                disabled=True,
-                label_visibility="collapsed",
-                key="preview_new",
-            )
-else:
-    with st.container(border=True):
-        st.markdown(
-            "Upload both policy files above and click **Compare documents**, "
-            "or click **Try sample policies** to see a live example right away."
-        )
-
-st.divider()
-st.caption("Intelligent policy change detection system")

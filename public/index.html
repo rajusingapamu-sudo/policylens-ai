@@ -1,0 +1,1249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PolicyLens AI — Intelligent Policy Change Detection</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --text: #0f172a;
+      --muted: #526074;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+
+      --mod-fg: #b45309;
+      --mod-bg: #fffbeb;
+      --mod-bd: #fde68a;
+
+      --add-fg: #047857;
+      --add-bg: #ecfdf5;
+      --add-bd: #a7f3d0;
+      --ins-bg: #bbf7d0;
+      --ins-fg: #064e3b;
+
+      --rem-fg: #be123c;
+      --rem-bg: #fff1f2;
+      --rem-bd: #fecdd3;
+      --del-bg: #fecdd3;
+      --del-fg: #881337;
+
+      --unch-fg: #475569;
+      --unch-bg: #f1f5f9;
+      --unch-bd: #cbd5e1;
+
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.05);
+      --radius: 14px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1a2335;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #25324a;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+
+      --mod-fg: #fbbf24;
+      --mod-bg: rgba(245, 158, 11, 0.12);
+      --mod-bd: rgba(245, 158, 11, 0.35);
+
+      --add-fg: #34d399;
+      --add-bg: rgba(16, 185, 129, 0.12);
+      --add-bd: rgba(16, 185, 129, 0.35);
+      --ins-bg: rgba(16, 185, 129, 0.32);
+      --ins-fg: #d1fae5;
+
+      --rem-fg: #fb7185;
+      --rem-bg: rgba(244, 63, 94, 0.12);
+      --rem-bd: rgba(244, 63, 94, 0.35);
+      --del-bg: rgba(244, 63, 94, 0.30);
+      --del-fg: #ffe4e6;
+
+      --unch-fg: #cbd5e1;
+      --unch-bg: rgba(148, 163, 184, 0.10);
+      --unch-bd: rgba(148, 163, 184, 0.25);
+
+      --shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 12px 28px rgba(0, 0, 0, 0.28);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      box-shadow: 0 6px 18px rgba(37, 99, 235, 0.3);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+
+    .icon-btn {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .icon-btn:hover { background: var(--surface-2); border-color: var(--accent); }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px;
+    }
+
+    .upload-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 720px) {
+      .upload-grid { grid-template-columns: 1fr; }
+    }
+
+    .dropzone {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      min-height: 158px;
+      padding: 22px 16px;
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .dropzone.has-file {
+      border-style: solid;
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .dz-badge {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 3px 9px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .dz-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0 0 4px;
+    }
+
+    .dz-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    .dz-file {
+      margin-top: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .dz-clear {
+      position: relative;
+      z-index: 2;
+      margin-top: 8px;
+      font-size: 12px;
+      padding: 3px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .dz-clear:hover { color: var(--rem-fg); border-color: var(--rem-bd); }
+
+    .action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      height: 42px;
+      padding: 0 18px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: background 0.15s, transform 0.08s, opacity 0.15s;
+    }
+
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover:not(:disabled) { border-color: var(--accent); }
+
+    .hint {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Alert */
+    .alert {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      border: 1px solid var(--rem-bd);
+      background: var(--rem-bg);
+      color: var(--rem-fg);
+      display: none;
+    }
+
+    .alert.show { display: block; }
+
+    /* Loading */
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2.5px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Results */
+    #results {
+      margin-top: 22px;
+      display: none;
+    }
+
+    #results.show { display: block; }
+
+    .results-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .results-meta h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .results-meta p {
+      margin: 3px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 900px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 520px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .kpi.sim { border-top-color: var(--accent); }
+    .kpi.mod { border-top-color: #f59e0b; }
+    .kpi.add { border-top-color: #10b981; }
+    .kpi.rem { border-top-color: #f43f5e; }
+    .kpi.unch { border-top-color: #64748b; }
+
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .kpi-value {
+      font-size: 26px;
+      font-weight: 800;
+      margin-top: 4px;
+      letter-spacing: -0.02em;
+    }
+
+    /* Visuals row */
+    .visuals-grid {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 820px) {
+      .visuals-grid { grid-template-columns: 1fr; }
+    }
+
+    .card-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 0 0 12px;
+    }
+
+    .gauge-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding-top: 4px;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 88px 1fr 36px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 11px;
+      font-size: 13px;
+    }
+
+    .bar-track {
+      height: 12px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.45s ease;
+    }
+
+    .bar-count {
+      text-align: right;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tags-summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .tag-chip {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .tag-chip:hover, .tag-chip.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Tabs + Filters */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .tab:hover { color: var(--text); border-color: var(--accent); }
+    .tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .search-input {
+      height: 36px;
+      min-width: 220px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    .search-input:focus { outline: none; border-color: var(--accent); }
+
+    /* Clause items */
+    .clause-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .clause {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .clause-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+
+    .clause-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .status-Modified { color: var(--mod-fg); background: var(--mod-bg); border-color: var(--mod-bd); }
+    .status-Added { color: var(--add-fg); background: var(--add-bg); border-color: var(--add-bd); }
+    .status-Removed { color: var(--rem-fg); background: var(--rem-bg); border-color: var(--rem-bd); }
+    .status-Unchanged { color: var(--unch-fg); background: var(--unch-bg); border-color: var(--unch-bd); }
+
+    .mini-tag {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .clause-body {
+      padding: 14px;
+      font-size: 14px;
+    }
+
+    .diff-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 720px) {
+      .diff-grid { grid-template-columns: 1fr; }
+    }
+
+    .diff-col {
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+
+    .diff-col.old { border-left: 3px solid #f43f5e; }
+    .diff-col.new { border-left: 3px solid #10b981; }
+    .diff-col.unch { border-left: 3px solid #64748b; }
+
+    .diff-col-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+
+    del.diff-del {
+      text-decoration: line-through;
+      background: var(--del-bg);
+      color: var(--del-fg);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    ins.diff-add {
+      text-decoration: none;
+      font-weight: 600;
+      background: var(--ins-bg);
+      color: var(--ins-fg);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 34px 16px;
+      color: var(--muted);
+      font-size: 14px;
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+    }
+
+    footer {
+      margin-top: 36px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">PL</div>
+        <div>
+          <h1>PolicyLens AI</h1>
+          <p>Intelligent Policy Change Detection &amp; Clause Comparison</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill">FastAPI · Serverless</span>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle theme">
+          <span id="themeIcon">🌙</span>
+          <span id="themeText">Dark</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="upload-grid">
+        <div class="dropzone" id="oldDrop">
+          <input type="file" id="oldInput" accept=".pdf,.docx,.txt" />
+          <span class="dz-badge">Old Policy</span>
+          <p class="dz-title">Drop previous version here</p>
+          <p class="dz-sub">or click to browse · PDF, DOCX, TXT (max 4 MB)</p>
+          <div class="dz-file" id="oldFileName"></div>
+          <button type="button" class="dz-clear" id="oldClear" hidden>Remove file</button>
+        </div>
+
+        <div class="dropzone" id="newDrop">
+          <input type="file" id="newInput" accept=".pdf,.docx,.txt" />
+          <span class="dz-badge">New Policy</span>
+          <p class="dz-title">Drop updated version here</p>
+          <p class="dz-sub">or click to browse · PDF, DOCX, TXT (max 4 MB)</p>
+          <div class="dz-file" id="newFileName"></div>
+          <button type="button" class="dz-clear" id="newClear" hidden>Remove file</button>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <div class="btn-group">
+          <button class="btn btn-primary" id="compareBtn" type="button">
+            Compare Documents
+          </button>
+          <button class="btn btn-secondary" id="sampleBtn" type="button">
+            Try sample policies
+          </button>
+        </div>
+        <span class="hint">Supports selectable PDF, DOCX (with tables), and TXT documents.</span>
+      </div>
+
+      <div class="alert" id="errorBox" role="alert"></div>
+    </section>
+
+    <section id="results" aria-live="polite">
+      <div class="results-header">
+        <div class="results-meta">
+          <h2>Comparison Summary</h2>
+          <p id="resultsSubtitle"></p>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-secondary" id="pdfBtn" type="button">Download PDF report</button>
+          <button class="btn btn-secondary" id="csvBtn" type="button">Download CSV</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi sim">
+          <div class="kpi-label">Similarity</div>
+          <div class="kpi-value" id="kpiSim">0%</div>
+        </div>
+        <div class="kpi mod">
+          <div class="kpi-label">Modified</div>
+          <div class="kpi-value" id="kpiMod">0</div>
+        </div>
+        <div class="kpi add">
+          <div class="kpi-label">Added</div>
+          <div class="kpi-value" id="kpiAdd">0</div>
+        </div>
+        <div class="kpi rem">
+          <div class="kpi-label">Removed</div>
+          <div class="kpi-value" id="kpiRem">0</div>
+        </div>
+        <div class="kpi unch">
+          <div class="kpi-label">Unchanged</div>
+          <div class="kpi-value" id="kpiUnch">0</div>
+        </div>
+      </div>
+
+      <div class="visuals-grid">
+        <div class="card">
+          <h3 class="card-title">Semantic Similarity</h3>
+          <div class="gauge-wrap">
+            <svg viewBox="0 0 220 130" width="220" height="130" aria-label="Similarity gauge">
+              <path d="M 24 112 A 86 86 0 0 1 196 112" fill="none" stroke="var(--border)" stroke-width="18" stroke-linecap="round" />
+              <path id="gaugeArc" d="M 24 112 A 86 86 0 0 1 196 112" fill="none" stroke="#2563eb" stroke-width="18" stroke-linecap="round" stroke-dasharray="270.18" stroke-dashoffset="270.18" style="transition: stroke-dashoffset 0.6s ease, stroke 0.3s ease;" />
+              <text id="gaugeText" x="110" y="96" text-anchor="middle" fill="var(--text)" font-size="30" font-weight="800">0%</text>
+              <text x="110" y="117" text-anchor="middle" fill="var(--muted)" font-size="11.5" font-weight="600">DOCUMENT MATCH</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Clause Breakdown</h3>
+          <div id="barsContainer"></div>
+          <div class="tags-summary" id="tagChips"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="tabs" id="tabsBar"></div>
+          <input class="search-input" id="searchInput" type="search" placeholder="Filter clauses by keyword..." />
+        </div>
+        <div class="clause-list" id="clauseList"></div>
+      </div>
+    </section>
+
+    <footer>
+      PolicyLens AI · Pure-Python TF-IDF Clause Comparison &amp; PDF Reporting · Ready for Vercel
+    </footer>
+  </div>
+
+  <script>
+    const MAX_BYTES = 4 * 1024 * 1024;
+    let currentResult = null;
+    let activeTab = "Modified";
+    let activeTag = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    // Theme handling
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      $("themeIcon").textContent = theme === "dark" ? "☀️" : "🌙";
+      $("themeText").textContent = theme === "dark" ? "Light" : "Dark";
+      localStorage.setItem("policylens_theme", theme);
+    }
+    applyTheme(localStorage.getItem("policylens_theme") || "light");
+    $("themeToggle").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+    });
+
+    function showError(msg) {
+      const box = $("errorBox");
+      if (!msg) {
+        box.textContent = "";
+        box.classList.remove("show");
+        return;
+      }
+      box.textContent = msg;
+      box.classList.add("show");
+    }
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function setupDropzone(dropId, inputId, nameId, clearId) {
+      const drop = $(dropId);
+      const input = $(inputId);
+      const nameEl = $(nameId);
+      const clearBtn = $(clearId);
+
+      function updateLabel() {
+        const file = input.files && input.files[0];
+        if (file) {
+          drop.classList.add("has-file");
+          nameEl.textContent = `${file.name} (${formatSize(file.size)})`;
+          clearBtn.hidden = false;
+        } else {
+          drop.classList.remove("has-file");
+          nameEl.textContent = "";
+          clearBtn.hidden = true;
+        }
+      }
+
+      input.addEventListener("change", () => {
+        showError("");
+        const file = input.files && input.files[0];
+        if (file && file.size > MAX_BYTES) {
+          showError(`'${file.name}' is ${formatSize(file.size)}. Please keep each file under 4 MB for Vercel serverless uploads.`);
+          input.value = "";
+        }
+        updateLabel();
+      });
+
+      clearBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        input.value = "";
+        updateLabel();
+      });
+
+      ["dragenter", "dragover"].forEach((evt) => {
+        drop.addEventListener(evt, (e) => {
+          e.preventDefault();
+          drop.classList.add("dragover");
+        });
+      });
+      ["dragleave", "drop"].forEach((evt) => {
+        drop.addEventListener(evt, () => drop.classList.remove("dragover"));
+      });
+      drop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          input.files = dt.files;
+          input.dispatchEvent(new Event("change"));
+        }
+      });
+    }
+
+    setupDropzone("oldDrop", "oldInput", "oldFileName", "oldClear");
+    setupDropzone("newDrop", "newInput", "newFileName", "newClear");
+
+    function setLoading(isLoading, sourceBtn) {
+      $("compareBtn").disabled = isLoading;
+      $("sampleBtn").disabled = isLoading;
+      if (isLoading && sourceBtn) {
+        sourceBtn.dataset.label = sourceBtn.innerHTML;
+        sourceBtn.innerHTML = '<span class="spinner"></span> Analyzing...';
+      } else {
+        ["compareBtn", "sampleBtn"].forEach((id) => {
+          const btn = $(id);
+          if (btn.dataset.label) {
+            btn.innerHTML = btn.dataset.label;
+            delete btn.dataset.label;
+          }
+        });
+      }
+    }
+
+    async function parseApiError(res) {
+      try {
+        const data = await res.json();
+        return data.detail || `Request failed (${res.status}).`;
+      } catch {
+        if (res.status === 413) {
+          return "The uploaded files exceed Vercel's 4.5 MB request body limit. Try smaller or compressed files.";
+        }
+        return `Server returned HTTP ${res.status}.`;
+      }
+    }
+
+    async function runCompare() {
+      showError("");
+      const oldFile = $("oldInput").files[0];
+      const newFile = $("newInput").files[0];
+      if (!oldFile || !newFile) {
+        showError("Please upload both an Old Policy and a New Policy document (or click 'Try sample policies').");
+        return;
+      }
+      if (oldFile.size + newFile.size > MAX_BYTES) {
+        showError("Combined file size exceeds 4 MB. Please use smaller files for Vercel serverless uploads.");
+        return;
+      }
+
+      const form = new FormData();
+      form.append("old_file", oldFile);
+      form.append("new_file", newFile);
+
+      setLoading(true, $("compareBtn"));
+      try {
+        const res = await fetch("/api/compare", { method: "POST", body: form });
+        if (!res.ok) throw new Error(await parseApiError(res));
+        const data = await res.json();
+        renderDashboard(data);
+      } catch (err) {
+        showError(err.message || "Comparison failed. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function runSample() {
+      showError("");
+      setLoading(true, $("sampleBtn"));
+      try {
+        const res = await fetch("/api/compare-sample", { method: "POST" });
+        if (!res.ok) throw new Error(await parseApiError(res));
+        const data = await res.json();
+        renderDashboard(data);
+      } catch (err) {
+        showError(err.message || "Could not load sample policies.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function downloadReport(endpoint, fallbackName) {
+      if (!currentResult) return;
+      showError("");
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            old_name: currentResult.old_name,
+            new_name: currentResult.new_name,
+            engine_used: currentResult.engine_used,
+            fallback_note: currentResult.fallback_note,
+            similarity_score: currentResult.similarity_score,
+            changes: currentResult.changes.map((c) => ({
+              index: c.index,
+              status: c.status,
+              old_text: c.old_text,
+              new_text: c.new_text,
+              similarity: c.similarity,
+              tags: c.tags,
+            })),
+          }),
+        });
+        if (!res.ok) throw new Error(await parseApiError(res));
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fallbackName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        showError(err.message || "Report download failed.");
+      }
+    }
+
+    function renderDashboard(data) {
+      currentResult = data;
+      activeTag = null;
+
+      // Pick the first non-empty change tab by default.
+      const counts = data.counts;
+      if (counts.Modified > 0) activeTab = "Modified";
+      else if (counts.Added > 0) activeTab = "Added";
+      else if (counts.Removed > 0) activeTab = "Removed";
+      else activeTab = "Unchanged";
+
+      $("resultsSubtitle").textContent =
+        `${data.old_name} → ${data.new_name} · Engine: ${data.engine_used}`;
+
+      $("kpiSim").textContent = `${data.similarity_score.toFixed(1)}%`;
+      $("kpiMod").textContent = counts.Modified;
+      $("kpiAdd").textContent = counts.Added;
+      $("kpiRem").textContent = counts.Removed;
+      $("kpiUnch").textContent = counts.Unchanged;
+
+      // Update SVG gauge
+      const pct = Math.max(0, Math.min(100, data.similarity_score));
+      const arcLen = 270.18;
+      const offset = arcLen - (arcLen * pct) / 100;
+      const gaugeArc = $("gaugeArc");
+      gaugeArc.style.strokeDashoffset = offset.toFixed(2);
+      gaugeArc.style.stroke = pct >= 80 ? "#10b981" : pct >= 50 ? "#f59e0b" : "#f43f5e";
+      $("gaugeText").textContent = `${pct.toFixed(1)}%`;
+
+      // Update bar chart
+      const total = Math.max(
+        1,
+        counts.Modified + counts.Added + counts.Removed + counts.Unchanged
+      );
+      const barMeta = [
+        { label: "Modified", val: counts.Modified, color: "#f59e0b" },
+        { label: "Added", val: counts.Added, color: "#10b981" },
+        { label: "Removed", val: counts.Removed, color: "#f43f5e" },
+        { label: "Unchanged", val: counts.Unchanged, color: "#64748b" },
+      ];
+      const barsEl = $("barsContainer");
+      barsEl.innerHTML = "";
+      barMeta.forEach((row) => {
+        const div = document.createElement("div");
+        div.className = "bar-row";
+
+        const label = document.createElement("span");
+        label.textContent = row.label;
+
+        const track = document.createElement("div");
+        track.className = "bar-track";
+        const fill = document.createElement("div");
+        fill.className = "bar-fill";
+        fill.style.width = `${(row.val / total) * 100}%`;
+        fill.style.background = row.color;
+        track.appendChild(fill);
+
+        const count = document.createElement("span");
+        count.className = "bar-count";
+        count.textContent = row.val;
+
+        div.append(label, track, count);
+        barsEl.appendChild(div);
+      });
+
+      // Tag filter chips
+      const tagsEl = $("tagChips");
+      tagsEl.innerHTML = "";
+      const entries = Object.entries(data.tag_counts || {});
+      if (entries.length) {
+        entries.forEach(([tag, count]) => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "tag-chip";
+          chip.textContent = `${tag}: ${count}`;
+          chip.addEventListener("click", () => {
+            activeTag = activeTag === tag ? null : tag;
+            document.querySelectorAll(".tag-chip").forEach((el) => el.classList.remove("active"));
+            if (activeTag === tag) chip.classList.add("active");
+            if (activeTag && activeTab === "Unchanged") activeTab = "All";
+            renderTabs();
+            renderClauses();
+          });
+          tagsEl.appendChild(chip);
+        });
+      }
+
+      $("searchInput").value = "";
+      renderTabs();
+      renderClauses();
+
+      const results = $("results");
+      results.classList.add("show");
+      results.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function renderTabs() {
+      if (!currentResult) return;
+      const counts = currentResult.counts;
+      const allCount = currentResult.changes.length;
+      const defs = [
+        ["Modified", counts.Modified],
+        ["Added", counts.Added],
+        ["Removed", counts.Removed],
+        ["Unchanged", counts.Unchanged],
+        ["All", allCount],
+      ];
+      const bar = $("tabsBar");
+      bar.innerHTML = "";
+      defs.forEach(([name, count]) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tab" + (activeTab === name ? " active" : "");
+        btn.textContent = `${name} (${count})`;
+        btn.addEventListener("click", () => {
+          activeTab = name;
+          renderTabs();
+          renderClauses();
+        });
+        bar.appendChild(btn);
+      });
+    }
+
+    function renderClauses() {
+      if (!currentResult) return;
+      const list = $("clauseList");
+      list.innerHTML = "";
+      const query = $("searchInput").value.trim().toLowerCase();
+
+      const filtered = currentResult.changes.filter((item) => {
+        if (activeTab !== "All" && item.status !== activeTab) return false;
+        if (activeTag && !(item.tags || []).includes(activeTag)) return false;
+        if (query) {
+          const hay = `${item.old_text} ${item.new_text} ${(item.tags || []).join(" ")}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No clauses match the current filter.";
+        list.appendChild(empty);
+        return;
+      }
+
+      filtered.forEach((item) => {
+        const card = document.createElement("article");
+        card.className = "clause";
+
+        const head = document.createElement("div");
+        head.className = "clause-head";
+
+        const badges = document.createElement("div");
+        badges.className = "clause-badges";
+
+        const num = document.createElement("strong");
+        num.textContent = `Clause #${item.index}`;
+
+        const status = document.createElement("span");
+        status.className = `status-badge status-${item.status}`;
+        status.textContent = item.status;
+
+        badges.append(num, status);
+        (item.tags || []).forEach((t) => {
+          const tag = document.createElement("span");
+          tag.className = "mini-tag";
+          tag.textContent = t;
+          badges.appendChild(tag);
+        });
+
+        const sim = document.createElement("span");
+        sim.className = "hint";
+        sim.textContent = item.status === "Modified" || item.status === "Unchanged"
+          ? `Match: ${item.similarity.toFixed(1)}%`
+          : item.status === "Added" ? "New clause" : "Deleted clause";
+
+        head.append(badges, sim);
+
+        const body = document.createElement("div");
+        body.className = "clause-body";
+
+        if (item.status === "Modified") {
+          const grid = document.createElement("div");
+          grid.className = "diff-grid";
+
+          const oldCol = document.createElement("div");
+          oldCol.className = "diff-col old";
+          oldCol.innerHTML = `<div class="diff-col-label">Old Policy</div><div>${item.old_diff_html}</div>`;
+
+          const newCol = document.createElement("div");
+          newCol.className = "diff-col new";
+          newCol.innerHTML = `<div class="diff-col-label">New Policy</div><div>${item.new_diff_html}</div>`;
+
+          grid.append(oldCol, newCol);
+          body.appendChild(grid);
+        } else if (item.status === "Added") {
+          const col = document.createElement("div");
+          col.className = "diff-col new";
+          col.innerHTML = `<div class="diff-col-label">Added in New Policy</div><div>${item.new_diff_html}</div>`;
+          body.appendChild(col);
+        } else if (item.status === "Removed") {
+          const col = document.createElement("div");
+          col.className = "diff-col old";
+          col.innerHTML = `<div class="diff-col-label">Removed from Old Policy</div><div>${item.old_diff_html}</div>`;
+          body.appendChild(col);
+        } else {
+          const col = document.createElement("div");
+          col.className = "diff-col unch";
+          const label = document.createElement("div");
+          label.className = "diff-col-label";
+          label.textContent = "Unchanged";
+          const text = document.createElement("div");
+          text.textContent = item.new_text || item.old_text;
+          col.append(label, text);
+          body.appendChild(col);
+        }
+
+        card.append(head, body);
+        list.appendChild(card);
+      });
+    }
+
+    $("compareBtn").addEventListener("click", runCompare);
+    $("sampleBtn").addEventListener("click", runSample);
+    $("pdfBtn").addEventListener("click", () => downloadReport("/api/report/pdf", "policy_change_report.pdf"));
+    $("csvBtn").addEventListener("click", () => downloadReport("/api/report/csv", "policy_changes.csv"));
+    $("searchInput").addEventListener("input", renderClauses);
+  </script>
+</body>
+</html>

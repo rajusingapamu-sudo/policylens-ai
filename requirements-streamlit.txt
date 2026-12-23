@@ -1,0 +1,6 @@
+streamlit>=1.57
+pypdf>=6.0
+python-docx>=1.2
+pandas>=2.2
+# Optional: needed only for the Sentence-Transformers (AI) similarity engine
+# sentence-transformers>=3.0
